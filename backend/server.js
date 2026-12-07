@@ -1,0 +1,134 @@
+import express from "express";
+import mqtt from "mqtt";
+import mysql from "mysql2/promise";
+import cors from "cors";
+
+// ---------------- Configuration ----------------
+const BASE = "iot/yassine2026/billets";
+const TOPIC_DETECTION = `${BASE}/detection`;
+const TOPIC_COMMANDE = `${BASE}/commande`;
+
+const pool = mysql.createPool({
+  host: "localhost",
+  user: "root",
+  password : "123456",
+  database: "billets_db",
+  dateStrings: true,
+});
+// -----------------------------------------------
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+app.use(express.static("public"));              // pour la page web (étape suivante)
+
+// ---------- MQTT : réception des détections ----------
+const client = mqtt.connect("mqtt://broker.hivemq.com:1883");
+
+client.on("connect", () => {
+  console.log("Connecte au broker MQTT");
+  client.subscribe(TOPIC_DETECTION, (err) => {
+    if (err) console.error("Erreur d'abonnement :", err.message);
+    else console.log("Abonne a :", TOPIC_DETECTION);
+  });
+});
+
+client.on("message", async (topic, payload) => {
+  if (topic !== TOPIC_DETECTION) return;
+  try {
+    const data = JSON.parse(payload.toString());
+    await pool.query(
+      "INSERT INTO detections (detecte, billets, total, date_detection) VALUES (?, ?, ?, ?)",
+      [
+        data.detecte ? 1 : 0,
+        JSON.stringify(data.billets || []),
+        Number(data.total) || 0,
+        data.date || new Date(),
+      ]
+    );
+    console.log("Enregistre :", data);
+  } catch (e) {
+    console.error("Erreur sur le message :", e.message);
+  }
+});
+
+// ---------- Outils ----------
+function formater(r) {
+  let billets = [];
+  try {
+    billets = JSON.parse(r.billets);
+  } catch (e) {}
+  return {
+    id: r.id,
+    detecte: !!r.detecte,
+    billets,
+    total: r.total,
+    date: r.date_detection,
+  };
+}
+
+// ---------- API ----------
+// Historique des détections (seulement les vraies détections par défaut)
+app.get("/api/detections", async (req, res) => {
+  try {
+    const limit = Math.min(Number(req.query.limit) || 50, 500);
+    const filtre = req.query.tout === "1" ? "" : "WHERE detecte = 1";
+    const [rows] = await pool.query(
+      `SELECT * FROM detections ${filtre} ORDER BY id DESC LIMIT ?`,
+      [limit]
+    );
+    res.json(rows.map(formater));
+  } catch (e) {
+    res.status(500).json({ erreur: e.message });
+  }
+});
+
+// Dernière détection
+app.get("/api/last", async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      "SELECT * FROM detections ORDER BY id DESC LIMIT 1"
+    );
+    res.json(rows.length ? formater(rows[0]) : null);
+  } catch (e) {
+    res.status(500).json({ erreur: e.message });
+  }
+});
+
+// Statistiques : nombre de détections de chaque billet
+app.get("/api/stats", async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      "SELECT billets FROM detections WHERE detecte = 1"
+    );
+    const compte = { 5: 0, 10: 0, 20: 0, 50: 0 };
+    rows.forEach((r) => {
+      try {
+        JSON.parse(r.billets).forEach((b) => {
+          compte[b] = (compte[b] || 0) + 1;
+        });
+      } catch (e) {}
+    });
+    res.json({ nombre_detections: rows.length, par_billet: compte });
+  } catch (e) {
+    res.status(500).json({ erreur: e.message });
+  }
+});
+
+// Envoyer une commande vers l'objet
+app.post("/api/commande", async (req, res) => {
+  const action = req.body.action;
+  if (!["valider_paiement", "annuler"].includes(action)) {
+    return res.status(400).json({ erreur: "action invalide" });
+  }
+  try {
+    client.publish(TOPIC_COMMANDE, JSON.stringify({ action }));
+    await pool.query("INSERT INTO commandes (action) VALUES (?)", [action]);
+    console.log("Commande envoyee :", action);
+    res.json({ ok: true, action });
+  } catch (e) {
+    res.status(500).json({ erreur: e.message });
+  }
+});
+
+app.listen(3000, () => console.log("Serveur sur http://localhost:3000"));
