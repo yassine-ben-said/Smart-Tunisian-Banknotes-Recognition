@@ -8,7 +8,7 @@ while True:
     ok, frame = cap.read()
     if not ok:
         break
-    img = cv2.resize(frame, (640, 640))     # même format qu'à l'entraînement
+    img = cv2.resize(frame, (640, 640))
     result = model.predict(img, conf=0.5, verbose=False)[0]
 
     total = 0

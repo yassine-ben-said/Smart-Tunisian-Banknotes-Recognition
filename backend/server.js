@@ -20,7 +20,7 @@ const pool = mysql.createPool({
 const app = express();
 app.use(cors());
 app.use(express.json());
-app.use(express.static("public"));              // pour la page web (étape suivante)
+app.use(express.static("public"));
 
 // ---------- MQTT : réception des détections ----------
 const client = mqtt.connect("mqtt://broker.hivemq.com:1883");
@@ -126,6 +126,19 @@ app.post("/api/commande", async (req, res) => {
     await pool.query("INSERT INTO commandes (action) VALUES (?)", [action]);
     console.log("Commande envoyee :", action);
     res.json({ ok: true, action });
+  } catch (e) {
+    res.status(500).json({ erreur: e.message });
+  }
+});
+
+app.get("/api/commandes", async (req, res) => {
+  try {
+    const limit = Math.min(Number(req.query.limit) || 10, 100);
+    const [rows] = await pool.query(
+      "SELECT id, action, envoyee_le FROM commandes ORDER BY id DESC LIMIT ?",
+      [limit]
+    );
+    res.json(rows.map((r) => ({ id: r.id, action: r.action, date: r.envoyee_le })));
   } catch (e) {
     res.status(500).json({ erreur: e.message });
   }

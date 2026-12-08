@@ -74,7 +74,7 @@ while True:
     if not ok:
         break
 
-    img = cv2.resize(frame, (640, 640))            # même format qu'à l'entraînement
+    img = cv2.resize(frame, (640, 640))
     result = model.predict(img, conf=CONF, verbose=False)[0]
     noms = sorted(result.names[int(b.cls)] for b in result.boxes)
     total = sum(int(n) for n in noms)
